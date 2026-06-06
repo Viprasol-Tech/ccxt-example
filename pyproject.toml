@@ -4,13 +4,25 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ccxt-example"
-version = "0.1.0"
-description = "CCXT recipes — fetch markets/tickers/OHLCV and place orders, with an offline-testable layer — by Viprasol Tech."
+version = "0.2.0"
+description = "CCXT recipes — tickers/OHLCV, SMA/RSI, portfolio valuation, cross-exchange spread scan, and a paper-trading simulator, all offline-testable — by Viprasol Tech."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Viprasol Tech Private Limited", email = "support@viprasol.com" }]
-keywords = ["ccxt", "crypto", "exchange", "trading", "python", "api", "example"]
+keywords = [
+  "ccxt",
+  "crypto",
+  "exchange",
+  "trading",
+  "python",
+  "api",
+  "example",
+  "paper-trading",
+  "rsi",
+  "arbitrage",
+  "backtest",
+]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Financial and Insurance Industry",

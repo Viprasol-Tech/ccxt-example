@@ -15,10 +15,17 @@ CCXT's data shapes are mirrored here:
 
 from __future__ import annotations
 
-from typing import Any, Protocol, TypedDict, runtime_checkable
+import itertools
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol, TypedDict, runtime_checkable
 
 # A single CCXT OHLCV candle: [timestamp_ms, open, high, low, close, volume].
 OHLCV = list[float]
+
+# CCXT candle column indices, named for readability.
+TS, OPEN, HIGH, LOW, CLOSE, VOLUME = range(6)
+
+Side = Literal["buy", "sell"]
 
 
 class Ticker(TypedDict, total=False):
@@ -41,6 +48,70 @@ class Order(TypedDict, total=False):
     price: float
     amount: float
     status: str
+
+
+@dataclass(frozen=True, slots=True)
+class Candle:
+    """A strongly-typed view over a raw CCXT OHLCV row."""
+
+    timestamp: int
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+    @classmethod
+    def from_row(cls, row: OHLCV) -> Candle:
+        """Build a :class:`Candle` from a ``[ts, o, h, l, c, v]`` CCXT row."""
+        if len(row) < 6:
+            raise ValueError(f"OHLCV row needs 6 values, got {len(row)}: {row!r}")
+        return cls(
+            timestamp=int(row[TS]),
+            open=float(row[OPEN]),
+            high=float(row[HIGH]),
+            low=float(row[LOW]),
+            close=float(row[CLOSE]),
+            volume=float(row[VOLUME]),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioValuation:
+    """Result of valuing a balance against quote-denominated prices."""
+
+    total: float
+    quote: str
+    breakdown: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class SpreadOpportunity:
+    """A cross-venue arbitrage candidate for one symbol.
+
+    ``buy_*`` is the cheapest ask (where you would buy) and ``sell_*`` is the
+    richest bid (where you would sell). ``spread_pct`` is positive when the
+    sell venue's bid exceeds the buy venue's ask.
+    """
+
+    symbol: str
+    buy_venue: str
+    buy_price: float
+    sell_venue: str
+    sell_price: float
+    spread_pct: float
+
+
+@dataclass(frozen=True, slots=True)
+class Fill:
+    """A single simulated fill produced by :class:`ccxt_example.paper.PaperBroker`."""
+
+    id: str
+    symbol: str
+    side: Side
+    amount: float
+    price: float
+    fee: float
 
 
 @runtime_checkable
@@ -113,8 +184,117 @@ def simple_ohlcv_sma(ohlcv: list[OHLCV], period: int) -> float:
         raise ValueError("period must be a positive integer")
     if len(ohlcv) < period:
         raise ValueError(f"need at least {period} candles, got {len(ohlcv)}")
-    closes = [candle[4] for candle in ohlcv[-period:]]
+    closes = [candle[CLOSE] for candle in ohlcv[-period:]]
     return sum(closes) / period
+
+
+def simple_ohlcv_rsi(ohlcv: list[OHLCV], period: int = 14) -> float:
+    """Wilder's Relative Strength Index over the *close* price.
+
+    Uses the classic simple-average-of-gains/losses formulation over the most
+    recent ``period`` price changes (so ``period + 1`` candles are required).
+    The result is bounded to ``[0, 100]``; an all-up move returns ``100`` and an
+    all-down move returns ``0``.
+
+    Raises:
+        ValueError: if ``period`` is not positive or there are too few candles.
+    """
+    if period <= 0:
+        raise ValueError("period must be a positive integer")
+    needed = period + 1
+    if len(ohlcv) < needed:
+        raise ValueError(f"need at least {needed} candles for RSI({period}), got {len(ohlcv)}")
+    closes = [candle[CLOSE] for candle in ohlcv[-needed:]]
+    gains = 0.0
+    losses = 0.0
+    for prev, curr in itertools.pairwise(closes):
+        change = curr - prev
+        if change >= 0:
+            gains += change
+        else:
+            losses -= change
+    if losses == 0:
+        return 100.0 if gains > 0 else 50.0
+    avg_gain = gains / period
+    avg_loss = losses / period
+    rs = avg_gain / avg_loss
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
+def portfolio_value(
+    balances: dict[str, float],
+    prices: dict[str, float],
+    *,
+    quote: str = "USDT",
+) -> PortfolioValuation:
+    """Value a ``currency -> amount`` balance map in a single quote currency.
+
+    ``prices`` maps each held currency to its price *in the quote currency*.
+    The quote currency itself is valued 1:1 and need not appear in ``prices``.
+    Zero-amount holdings are ignored.
+
+    Raises:
+        ValueError: if a non-zero, non-quote holding has no price, or a price is
+            non-positive.
+    """
+    breakdown: dict[str, float] = {}
+    total = 0.0
+    for currency, amount in balances.items():
+        if amount == 0:
+            continue
+        if currency == quote:
+            price = 1.0
+        else:
+            if currency not in prices:
+                raise ValueError(f"no {quote} price for {currency!r}")
+            price = prices[currency]
+            if price <= 0:
+                raise ValueError(f"non-positive price for {currency!r}: {price}")
+        value = amount * price
+        breakdown[currency] = value
+        total += value
+    return PortfolioValuation(total=total, quote=quote, breakdown=breakdown)
+
+
+def scan_spread(
+    venues: dict[str, Exchange],
+    symbol: str,
+) -> SpreadOpportunity:
+    """Scan a set of venues for the best cross-exchange spread on ``symbol``.
+
+    Fetches the ticker for ``symbol`` from every venue, then pairs the lowest
+    ask (cheapest place to buy) with the highest bid (richest place to sell).
+
+    Raises:
+        ValueError: if fewer than two venues are supplied, or no venue can
+            quote the symbol with a valid book.
+    """
+    if len(venues) < 2:
+        raise ValueError("need at least two venues to scan a spread")
+    best_bid: tuple[str, float] | None = None
+    best_ask: tuple[str, float] | None = None
+    for name, exchange in venues.items():
+        try:
+            bid, ask = best_bid_ask(exchange.fetch_ticker(symbol))
+        except (KeyError, ValueError):
+            continue
+        if best_bid is None or bid > best_bid[1]:
+            best_bid = (name, bid)
+        if best_ask is None or ask < best_ask[1]:
+            best_ask = (name, ask)
+    if best_bid is None or best_ask is None:
+        raise ValueError(f"no venue could quote a valid book for {symbol!r}")
+    sell_venue, sell_price = best_bid
+    buy_venue, buy_price = best_ask
+    spread = (sell_price - buy_price) / buy_price * 100.0
+    return SpreadOpportunity(
+        symbol=symbol,
+        buy_venue=buy_venue,
+        buy_price=buy_price,
+        sell_venue=sell_venue,
+        sell_price=sell_price,
+        spread_pct=spread,
+    )
 
 
 def place_limit_order(

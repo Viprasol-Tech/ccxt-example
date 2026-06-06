@@ -10,4 +10,8 @@ def test_cli_runs(capsys) -> None:  # type: ignore[no-untyped-def]
     out = capsys.readouterr().out
     assert "best bid" in out
     assert "SMA" in out
+    assert "RSI" in out
     assert "placed order" in out
+    assert "portfolio" in out
+    assert "scan" in out
+    assert "paper" in out
