@@ -95,7 +95,7 @@ from ccxt_example import FakeExchange, PaperBroker
 feed = FakeExchange(tickers={"BTC/USDT": {"bid": 100.0, "ask": 101.0}})
 broker = PaperBroker(feed, cash=10_000.0, fee_rate=0.001)
 
-broker.create_order("BTC/USDT", "market", "buy", 1.0)   # fills at the ask
+broker.create_order("BTC/USDT", "market", "buy", 1.0)  # fills at the ask
 broker.create_order("BTC/USDT", "limit", "sell", 1.0, price=200.0)  # rests (not marketable)
 
 print(broker.cash, broker.positions, broker.equity())
@@ -114,7 +114,7 @@ export CCXT_SECRET=...
 from ccxt_example.live import build_exchange
 from ccxt_example.recipes import best_bid_ask, simple_ohlcv_rsi
 
-exchange = build_exchange("binance", sandbox=True)   # any ccxt exchange id
+exchange = build_exchange("binance", sandbox=True)  # any ccxt exchange id
 bid, ask = best_bid_ask(exchange.fetch_ticker("BTC/USDT"))
 rsi = simple_ohlcv_rsi(exchange.fetch_ohlcv("BTC/USDT", timeframe="1h", limit=50))
 ```

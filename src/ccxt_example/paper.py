@@ -11,6 +11,7 @@ fills, fees, and balances before risking real funds.
 from __future__ import annotations
 
 import itertools
+import math
 from typing import Any
 
 from ccxt_example.recipes import OHLCV, Exchange, Fill, Order, Side, Ticker, best_bid_ask
@@ -154,14 +155,16 @@ class PaperBroker:
             self.positions[symbol] = self.positions.get(symbol, 0.0) + amount
         else:
             held = self.positions.get(symbol, 0.0)
-            if amount > held:
+            # Float rounding leaves dust (0.3 - 0.1 - 0.1 < 0.1), so a sell that
+            # matches the holding within tolerance closes the position.
+            closes = math.isclose(amount, held, rel_tol=1e-9)
+            if amount > held and not closes:
                 raise ValueError(f"insufficient position: selling {amount}, hold {held}")
             self.cash += notional - fee
-            remaining = held - amount
-            if remaining == 0:
+            if closes:
                 self.positions.pop(symbol, None)
             else:
-                self.positions[symbol] = remaining
+                self.positions[symbol] = held - amount
         order["status"] = "closed"
         order["price"] = price
         self.fills.append(

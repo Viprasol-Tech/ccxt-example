@@ -143,3 +143,12 @@ def test_partial_sell_keeps_remaining_position(feed: FakeExchange) -> None:
     broker.create_order("BTC/USDT", "market", "buy", 2.0)
     broker.create_order("BTC/USDT", "market", "sell", 0.5)
     assert broker.positions["BTC/USDT"] == pytest.approx(1.5)
+
+
+def test_selling_a_position_in_slices_closes_it(feed: FakeExchange) -> None:
+    broker = PaperBroker(feed, cash=1_000.0, fee_rate=0.0)
+    broker.create_order("BTC/USDT", "market", "buy", 0.3)
+    for _ in range(3):
+        broker.create_order("BTC/USDT", "market", "sell", 0.1)
+    assert "BTC/USDT" not in broker.positions
+    assert broker.cash == pytest.approx(1_000.0 - 0.3 * 101.0 + 0.3 * 100.0)
